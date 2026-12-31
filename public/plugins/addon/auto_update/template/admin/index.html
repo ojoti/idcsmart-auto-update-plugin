@@ -1,0 +1,145 @@
+<link rel="stylesheet" href="/plugins/addon/auto_update/template/admin/index.css">
+<div id="content" class="auto-update" v-cloak>
+  <com-config>
+    <t-card class="list-card-container">
+      <div class="au-header">
+        <h2>自动更新</h2>
+        <div class="au-actions">
+          <a :href="upgradeUrl">系统升级 <t-icon name="jump"></t-icon></a>
+          <t-button v-if="data && data.can_check" :loading="busy === 'check'" :disabled="!!busy" @click="check">
+            <t-icon slot="icon" name="refresh"></t-icon>立即检测
+          </t-button>
+        </div>
+      </div>
+      <div v-if="!data" class="au-placeholder">
+        <span v-if="busy">正在读取更新状态...</span>
+        <t-button v-else theme="default" @click="load">重新加载</t-button>
+      </div>
+      <template v-else>
+        <div class="au-meta">
+          <span>上次检测：{{ report ? format(report.time) : '暂无记录' }}</span>
+          <span>下次检测：{{ nextCheck }}</span>
+          <span>服务器时区：{{ data.timezone }}</span>
+        </div>
+        <t-alert v-if="data.hold" theme="warning" :message="'自动安装已锁定：' + data.hold"></t-alert>
+        <t-alert v-if="!stable" theme="warning" message="当前通道仅检测更新，不自动安装。"></t-alert>
+        <div class="au-versions">
+          <div class="au-item">
+            <t-icon name="server" size="22px"></t-icon>
+            <div>
+              <span>当前系统 · {{ channel(data.local.channel) }}</span>
+              <strong>{{ data.local.version || '未知' }}</strong>
+            </div>
+          </div>
+          <div class="au-item">
+            <t-icon name="cloud-download" size="22px"></t-icon>
+            <div>
+              <span>远程版本</span>
+              <strong :class="{ 'au-error': report && report.system_error }">
+                {{ !report ? '待检测' : report.system_error ? '检测失败' : report.latest }}
+              </strong>
+              <t-tag v-if="report && !report.system_error" :theme="report.has_update ? 'primary' : 'success'" variant="light">
+                {{ report.has_update ? '可更新' : '无新版本' }}
+              </t-tag>
+            </div>
+          </div>
+          <div class="au-item">
+            <t-icon name="secured" size="22px"></t-icon>
+            <div>
+              <span>已装补丁 · {{ channel(data.local.patch_channel) }}</span>
+              <strong>{{ data.local.patch || '暂无' }}</strong>
+            </div>
+          </div>
+        </div>
+        <t-alert v-if="report && report.system_error" theme="error" :message="report.system_error"></t-alert>
+        <section>
+          <div class="au-header">
+            <h3>更新策略</h3>
+            <t-button v-if="data.can_manage" theme="default" size="small" @click="edit" :disabled="!!busy">
+              <t-icon slot="icon" name="edit"></t-icon>{{ data.hold ? '核查与设置' : '编辑策略' }}
+            </t-button>
+          </div>
+          <div class="au-policy">
+            <span>定时检测 <b>{{ data.settings.enabled ? '每 ' + data.settings.interval + ' 小时' : '已暂停' }}</b></span>
+            <span>更新方式 <b>{{ modes[data.settings.mode] }}</b></span>
+            <span v-if="data.settings.mode !== 'check'">安装时段 <b>{{ hourLabel(data.settings.hour) }}</b></span>
+          </div>
+          <t-alert v-if="!data.install_supported" theme="warning"
+            message="系统缺少自动安装校验，目前仅支持检测更新。"></t-alert>
+          <t-alert v-else-if="!data.system_supported" theme="warning"
+            message="当前系统未提供命令行升级入口，整版升级需在系统升级页处理。"></t-alert>
+        </section>
+        <section>
+          <div class="au-header">
+            <h3>待安装补丁<span v-if="report && !report.patch_error"> ({{ report.pending.length }})</span></h3>
+            <a v-if="report && report.pending.length" :href="upgradeUrl + '?show_patch=1'">管理补丁 <t-icon name="chevron-right"></t-icon></a>
+          </div>
+          <t-alert v-if="report && report.patch_error" theme="error" :message="report.patch_error"></t-alert>
+          <div v-else-if="!report || !report.pending.length" class="au-placeholder">
+            {{ report ? '当前版本没有待安装补丁' : '尚无当前版本的检测结果' }}
+          </div>
+          <div v-else class="au-table">
+            <table>
+              <thead><tr><th>补丁版本</th><th>发布日期</th><th>更新说明</th></tr></thead>
+              <tbody>
+                <tr v-for="patch in report.pending" :key="patch.patch_version">
+                  <td>{{ patch.patch_version }}</td><td>{{ patch.date || '-' }}</td><td>{{ patch.description || '-' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section>
+          <div class="au-header"><h3>运行记录</h3></div>
+          <div v-if="!data.history.length" class="au-placeholder">暂无运行记录</div>
+          <div v-else class="au-table">
+            <table>
+              <thead><tr><th>时间</th><th>操作</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr v-for="(row, i) in entries" :key="i">
+                  <td>{{ format(row.time) }}</td><td>{{ row.action }}</td>
+                  <td :class="{ 'au-error': row.failed }">{{ row.message }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <t-pagination v-if="data.history.length > 10" :total="data.history.length" :current.sync="page"
+            :page-size="10" :show-page-size="false" @current-change="page = $event"></t-pagination>
+        </section>
+      </template>
+    </t-card>
+    <t-dialog v-if="data && data.can_manage" header="更新策略" :visible.sync="editing"
+      width="min(480px, 94vw)" :close-on-overlay-click="false">
+      <div class="au-form">
+        <div><span>定时检测</span><t-switch v-model="form.enabled" :custom-value="[1, 0]"></t-switch></div>
+        <div><span>检测周期</span>
+          <t-select v-model="form.interval" :disabled="!form.enabled">
+            <t-option v-for="n in [1, 3, 6, 12, 24]" :key="n" :value="n" :label="'每 ' + n + ' 小时'"></t-option>
+          </t-select>
+        </div>
+        <div><span>更新方式</span>
+          <t-select v-model="form.mode" :disabled="!form.enabled" @change="confirmed = false">
+            <t-option v-for="(name, key) in modes" :key="key" :value="key" :label="name"
+              :disabled="(key !== 'check' && !data.install_supported) || (key === 'system' && !data.system_supported)"></t-option>
+          </t-select>
+        </div>
+        <div v-if="installing"><span>安装时段</span>
+          <t-select v-model="form.hour">
+            <t-option v-for="h in 24" :key="h" :value="h - 1" :label="hourLabel(h - 1)"></t-option>
+          </t-select>
+        </div>
+      </div>
+      <template v-if="installing">
+        <t-alert theme="warning" :message="'按 ' + data.timezone + ' 时间执行。自动安装会覆盖文件并可能修改数据库，不会自动回滚。'"></t-alert>
+        <t-checkbox class="au-confirm" v-model="confirmed">
+          {{ data.hold ? '已核查上次安装并安排备份，恢复自动安装' : '已安排文件与数据库备份，确认开启自动安装' }}
+        </t-checkbox>
+      </template>
+      <template slot="footer">
+        <t-button theme="default" @click="editing = false" :disabled="!!busy">取消</t-button>
+        <t-button theme="primary" @click="save" :loading="busy === 'save'" :disabled="!!busy || (installing && !confirmed)">保存</t-button>
+      </template>
+    </t-dialog>
+  </com-config>
+</div>
+<script src="/plugins/addon/auto_update/template/admin/index.js"></script>

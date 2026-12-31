@@ -1,0 +1,25 @@
+# Local configuration and secrets
+config/
+.env
+.env.*
+
+# Runtime and generated data
+runtime/
+public/upload/
+public/install/lock
+public/install/install.lock
+*.log
+
+# Dependencies and local tooling
+vendor/
+node_modules/
+.idea/
+.vscode/
+
+# Large/generated plugin data
+public/plugins/*/data/
+public/plugins/*/runtime/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
